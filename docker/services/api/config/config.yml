@@ -1,0 +1,160 @@
+# The configuration of the API in its container, mounted at
+# /infra-lens/config/config.yml. The same settings as
+# backend/configs/api.example.yml (documented there); only the container
+# specifics differ. The ${VAR} come from services/api/.env, which install.sh
+# fills: never a secret here. They replace the text before the YAML is read,
+# so each stays between single quotes, which take a value of any character
+# but '. Read once at startup: docker compose restart api after a change.
+
+application:
+  name: "infra-lens"
+  description: "Continuous monitoring of Linux servers"
+  version: "1.0.0"
+  log_level: "info" # trace | debug | info | warn | error
+  # /healthz (database + collector), the healthcheck of the compose
+  health_server_listen_port: 3001
+
+server:
+  # the network of the compose only: the browser reaches it through the web
+  # (nginx), published on the loopback of the host
+  host: "0.0.0.0"
+  listen_port: 3000
+  write_timeout: 30s # the SSE stream lifts this limit for itself
+  read_timeout: 15s
+  idle_timeout: 60s
+
+# the address the browser uses (INFRALENS_PUBLIC_URL of the .env); without
+# SSO, also the VAPID contact of Web Push
+cors:
+  allowed_origins:
+    - '${INFRALENS_PUBLIC_URL}'
+
+# The SSO (MANUAL.md, section 15, "Sign-in and access"). Empty issuer_url,
+# client_id, client_secret and redirect_uri: no SSO, every visitor is the
+# default administrator, which is why the web is published on the loopback
+# of the host only. To turn it on, fill all four (the redirect and
+# post-logout URIs registered in the provider, from INFRALENS_PUBLIC_URL:
+# <url>/api/v1/auth/callback, <url>/ and <url>/login), the client secret in
+# INFRALENS_OIDC_CLIENT_SECRET of the .env. A partly filled section stops
+# the API at startup.
+oidc:
+  issuer_url: ""
+  client_id: ""
+  client_secret: '${INFRALENS_OIDC_CLIENT_SECRET}'
+  redirect_uri: ""
+  post_login_redirect_uri: ""
+  post_logout_redirect_uri: ""
+  roles_claim: "resource_access.{client_id}.roles"
+  role_mapping:
+    viewer: ["infra-lens-viewer"]
+    operator: ["infra-lens-operator"]
+    admin: ["infra-lens-admin"]
+  # true behind HTTPS (INFRALENS_COOKIE_SECURE of the .env)
+  cookie_secure: ${INFRALENS_COOKIE_SECURE}
+  cookie_same_site: "lax"
+  session_idle_timeout: 8h
+  session_absolute_timeout: 24h
+  revalidate_interval: 5m
+  revalidate_grace: 30m
+
+databases:
+  local:
+    # the service postgres of the compose, its password in the .env
+    dsn: 'postgres://infralens:${INFRALENS_DB_PASSWORD}@postgres:5432/infralens?sslmode=disable'
+    dialector: "postgres"
+    log_level: "warn"
+    # the SQL of the image (/infra-lens/migrations), applied at startup
+    migrations_path: "migrations"
+
+monitoring:
+  collect_interval: 1m
+  connect_timeout: 10s
+  command_timeout: 20s
+  max_concurrent: 10
+  refresh_interval: 10s
+  confirm_failures: 3
+  recovery_successes: 2
+  filesystems:
+    exclude_types:
+      [
+        tmpfs,
+        devtmpfs,
+        overlay,
+        squashfs,
+        proc,
+        sysfs,
+        cgroup,
+        cgroup2,
+        devpts,
+        mqueue,
+        debugfs,
+        tracefs,
+        securityfs,
+        pstore,
+        bpf,
+        autofs,
+        fusectl,
+        configfs,
+        nsfs,
+        ramfs,
+        efivarfs,
+        hugetlbfs,
+        binfmt_misc,
+        rpc_pipefs,
+        nfsd,
+      ]
+    exclude_mount_prefixes: ["/proc", "/sys", "/dev", "/run", "/snap"]
+
+alerts:
+  cpu: { warning: 85, critical: 95 }
+  memory: { warning: 85, critical: 95 }
+  swap: { warning: 50, critical: 80 }
+  disk: { warning: 80, critical: 90 }
+  inodes: { warning: 80, critical: 90 }
+  hysteresis: 5
+  min_consecutive: 2
+  partial_collections: 3
+
+docker:
+  collect_interval: 1m
+  command_timeout: 45s
+  max_concurrent: 4
+  confirm_failures: 3
+  alerts:
+    cpu: { warning: 85, critical: 95 }
+    memory: { warning: 85, critical: 95 }
+    restarts: { warning: 3, critical: 10 }
+    restart_window: 15m
+    unhealthy: true # alert on a failing health check (containers may decide otherwise)
+
+retention:
+  metrics: 720h
+  events: 4320h
+  deliveries: 720h
+  cleanup_interval: 1h
+
+notifications:
+  webhook_max_timeout: 10s
+  max_attempts: 5
+  # webhooks reach public addresses only; list an internal network (CIDR),
+  # as narrow as possible, to reach a service on it
+  allowed_private_networks: []
+  # Push through Firebase Cloud Messaging (backend/configs/api.example.yml):
+  # the service account in INFRALENS_FIREBASE_CREDENTIALS of the .env, the
+  # web app values here (public). Not enabled, push is off.
+  push:
+    firebase:
+      enabled: false
+      project_id: ""
+      credentials: '${INFRALENS_FIREBASE_CREDENTIALS}'
+      web:
+        api_key: ""
+        auth_domain: ""
+        messaging_sender_id: ""
+        app_id: ""
+        vapid_key: ""
+
+security:
+  # 32 random bytes in base64, generated once by install.sh: keep a copy of
+  # services/api/.env, without it the stored private keys and secrets are lost
+  master_key: '${INFRALENS_MASTER_KEY}'

@@ -1,0 +1,102 @@
+name: infra-lens
+
+services:
+  api:
+    depends_on:
+      postgres:
+        required: true
+        condition: service_healthy
+    # the config of the directory mounted below, not the file of the image
+    # (/infra-lens/config.yml): an editor that replaces the file keeps it
+    # visible to the container. The migrations stay in /infra-lens/migrations
+    # (databases.local.migrations_path, relative to the working directory)
+    entrypoint: ["/usr/local/bin/infra-lens", "-config", "/infra-lens/config/config.yml"]
+    # /healthz (database + collector), by the script of the image
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    env_file: ./services/api/.env
+    image: infra-lens-api:1.0.0
+    labels:
+      app.description: api do infra-lens, coletor ssh, alertas e notificações
+      app.main.description: api do infra-lens, coletor ssh, alertas e notificações
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      infra-lens:
+    # ports:
+    #   - "3000:3000" # API, reached through the web (nginx) only
+    #   - "3001:3001" # HEALTH (/healthz)
+    # a single replica: the collector must be a single instance
+    restart: always
+    # above the 15s the API gives its servers to drain on SIGTERM
+    stop_grace_period: 30s
+    volumes:
+      - ./services/api/config:/infra-lens/config:ro
+
+  web:
+    depends_on:
+      api:
+        required: true
+        condition: service_healthy
+        # nginx resolves the api once, at its start: docker compose restart
+        # api restarts the web too (an up -d of the api alone doesn't, see
+        # the README)
+        restart: true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    env_file: ./services/web/.env
+    image: infra-lens-web:1.0.0
+    labels:
+      app.description: interface web do infra-lens (nginx), proxy de /api para a api
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      infra-lens:
+    ports:
+      - "127.0.0.1:8083:80" # WEB_UI
+    restart: always
+    # the fast stop of nginx: its graceful one (SIGQUIT, of the image) waits
+    # for the SSE streams of the open pages, which never end, until Docker
+    # kills it after 10s; the browsers reconnect to the stream by themselves
+    stop_signal: SIGTERM
+
+  postgres:
+    healthcheck:
+      test:
+        ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    env_file: ./services/postgres/.env
+    image: postgres:18.6-alpine3.24
+    labels:
+      app.description: banco postgresql do infra-lens, servidores, métricas, alertas e sessões
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      infra-lens:
+    ports:
+      - "127.0.0.1:5434:5432" # POSTGRES
+    restart: always
+    volumes:
+      - ./services/postgres/data:/var/lib/postgresql
+
+networks:
+  infra-lens:
+    name: infra-lens
+    driver: bridge

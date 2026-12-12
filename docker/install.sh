@@ -79,5 +79,5 @@ done
 url="$(get_env "$(env_of api)" INFRALENS_PUBLIC_URL)"
 echo "install: $target ready; then: cd $target && docker compose up -d"
 echo "install: the web on $url (INFRALENS_PUBLIC_URL of services/api/.env), PostgreSQL on 127.0.0.1:5434,"
-echo "both on the loopback of this host only: from another machine, through an SSH tunnel (see deploy/docker/README.md)"
+echo "both on the loopback of this host only: from another machine, through an SSH tunnel (see deploy/README.md)"
 echo "install: no SSO in services/api/config/config.yml means every visitor is the default administrator"

@@ -84,22 +84,29 @@ Running it again keeps the `.env`, the data and the existing configuration.
 - **`services/api/.env`:** `INFRALENS_PUBLIC_URL` is the address the browser
   uses (default `http://127.0.0.1:8083`, the published port). Behind an
   HTTPS proxy or tunnel, set it to that address and
-  `INFRALENS_COOKIE_SECURE=true`. `INFRALENS_OIDC_CLIENT_SECRET` only with
-  SSO (below).
+  `INFRALENS_COOKIE_SECURE=true`.
 - **`services/postgres/.env`** and **`services/web/.env`:** nothing to fill
   in besides `TZ`.
 
 ### Sign-in
 
-Without an SSO (the `oidc` section of `services/api/config/config.yml` with
-`issuer_url`, `client_id`, `client_secret` and `redirect_uri` empty, as
-installed) every visitor is the built-in default administrator. That is
-why the web is published on the loopback of the host only. To use the SSO,
-fill those four (the client secret in `INFRALENS_OIDC_CLIENT_SECRET`), with
-`<INFRALENS_PUBLIC_URL>/api/v1/auth/callback` as the redirect URI and
-`<url>/` and `<url>/login` as the post-login and post-logout URIs, all
-registered in the provider; then `docker compose restart api`. A partly
-filled section stops the API at startup (`docker compose logs api`).
+Users sign in with local accounts. **Right after the first start, open the
+web:** while no account has a password, the first access asks for a username
+and a password and makes that account the administrator (only once; the
+API log warns while it is pending). The administrator then creates the other
+accounts and chooses each one's profile in Acessos; everyone changes their
+own password in Minha conta. Wrong passwords in a row lock an account for a
+while (`auth` section of `services/api/config/config.yml`); an
+administrator's password reset unlocks it.
+
+No administrator can sign in any more (forgotten password, no other
+administrator): clear every password, which opens the first access again,
+then open the web. The oldest administrator account becomes the one created
+there, keeping its data; give the others new passwords in Acessos.
+
+```bash
+docker compose exec postgres psql -U infralens infralens -c "UPDATE users SET password_hash = ''"
+```
 
 ## 4. Start
 
@@ -157,4 +164,34 @@ ssh -N -L 5435:127.0.0.1:5434 <user>@<server>    # PostgreSQL: psql -h 127.0.0.1
 ```
 
 With the web reached through another address, set it in
-`INFRALENS_PUBLIC_URL` (and the SSO's URIs, when used).
+`INFRALENS_PUBLIC_URL`.
+
+### Under a path of another site
+
+The same `web` image serves the app at the root or under a prefix of a
+reverse proxy (eg: `https://example.com/infra/<prefix>/`). The proxy strips
+the prefix and says which one it was in `X-Forwarded-Prefix`; the image's
+nginx writes it into the page's `<base href>`, which every URL of the app
+(assets, API, live updates, service worker) is relative to. Only plain path
+segments are accepted (letters, digits, `-` and `_`).
+
+```nginx
+location = /infra/<prefix> { return 301 /infra/<prefix>/; }
+location /infra/<prefix>/ {
+    proxy_pass http://<host>:8083/;            # the trailing "/" strips the prefix
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Prefix /infra/<prefix>/;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_buffering off;                       # live updates (SSE)
+    proxy_read_timeout 1h;
+}
+```
+
+The proxy reaches port 8083, so the compose must publish it on an address
+the proxy can reach (not only the loopback): prefer that one interface
+(`"<address>:8083:80"`) to every one, since Docker's rules bypass the host
+firewall. Push notifications work under the prefix too (HTTPS is required);
+each origin is a separate browser registration.

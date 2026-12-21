@@ -23,39 +23,23 @@ server:
   read_timeout: 15s
   idle_timeout: 60s
 
-# the address the browser uses (INFRALENS_PUBLIC_URL of the .env); without
-# SSO, also the VAPID contact of Web Push
+# the address the browser uses (INFRALENS_PUBLIC_URL of the .env): the
+# origin allowed for cross-origin calls (same-origin ones need nothing)
 cors:
   allowed_origins:
     - '${INFRALENS_PUBLIC_URL}'
 
-# The SSO (MANUAL.md, section 15, "Sign-in and access"). Empty issuer_url,
-# client_id, client_secret and redirect_uri: no SSO, every visitor is the
-# default administrator, which is why the web is published on the loopback
-# of the host only. To turn it on, fill all four (the redirect and
-# post-logout URIs registered in the provider, from INFRALENS_PUBLIC_URL:
-# <url>/api/v1/auth/callback, <url>/ and <url>/login), the client secret in
-# INFRALENS_OIDC_CLIENT_SECRET of the .env. A partly filled section stops
-# the API at startup.
-oidc:
-  issuer_url: ""
-  client_id: ""
-  client_secret: '${INFRALENS_OIDC_CLIENT_SECRET}'
-  redirect_uri: ""
-  post_login_redirect_uri: ""
-  post_logout_redirect_uri: ""
-  roles_claim: "resource_access.{client_id}.roles"
-  role_mapping:
-    viewer: ["infra-lens-viewer"]
-    operator: ["infra-lens-operator"]
-    admin: ["infra-lens-admin"]
+# Sign-in with local accounts (backend/configs/api.example.yml). The first
+# access creates the administrator: open the platform right after the
+# install, before anyone else can reach it.
+auth:
   # true behind HTTPS (INFRALENS_COOKIE_SECURE of the .env)
   cookie_secure: ${INFRALENS_COOKIE_SECURE}
   cookie_same_site: "lax"
   session_idle_timeout: 8h
   session_absolute_timeout: 24h
-  revalidate_interval: 5m
-  revalidate_grace: 30m
+  max_failed_logins: 5
+  lockout_duration: 15m
 
 databases:
   local:
